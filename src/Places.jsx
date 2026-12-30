@@ -14,6 +14,7 @@ import {
 import { api, Icon, Flag, Modal } from './ui'
 import { region, distance, invert, project, clamp, stop, wrap } from './trip'
 import { mapPainter } from './map'
+import { mapCache } from './browserAtlas'
 
 function useOnlinePlaces() {
   const [result, setResult] = useState(null)
@@ -87,6 +88,7 @@ function OnlineResults({ result, pick, pin }) {
 function Picker({ atlas, initial, pick }) {
   const nearby = useOnlinePlaces()
   const ref = useRef(),
+    displayed = useRef(),
     drag = useRef()
   const [pin, set] = useState(null),
     [name, rename] = useState('')
@@ -97,6 +99,18 @@ function Picker({ atlas, initial, pick }) {
     sy: initial ? 28 : 5,
   })
   const paint = useMemo(() => mapPainter(atlas), [atlas])
+  const [revision, refresh] = useState(0)
+  const [failed, fail] = useState(false)
+  const cache = useMemo(
+    () =>
+      mapCache(
+        atlas,
+        () => refresh((n) => n + 1),
+        () => fail(true),
+      ),
+    [atlas],
+  )
+  useEffect(() => () => cache.dispose(), [cache])
   const w = 1120,
     h = 640
   function zoom(factor, x = w / 2, y = h / 2) {
@@ -118,7 +132,10 @@ function Picker({ atlas, initial, pick }) {
   }
   useEffect(() => {
     const c = ref.current.getContext('2d')
-    paint(c, cam, 'day', 1.5)
+    const tile = cache.tile(cam, 'day', w, h, 1.5)
+    if (!tile) return
+    paint(c, cam, 'day', 1.5, [], tile)
+    displayed.current = cam
     if (pin) {
       const p = project(
         cam,
@@ -134,10 +151,16 @@ function Picker({ atlas, initial, pick }) {
       c.strokeStyle = '#fff'
       c.stroke()
     }
-  }, [cam, pin, paint])
+  }, [cam, pin, paint, cache, revision])
   return (
     <div className="stack">
-      <p>Kéo để di chuyển bản đồ, chạm để ghim vị trí.</p>
+      <p>
+        {failed
+          ? 'Không tải được bản đồ. Hãy tải lại trang.'
+          : revision
+            ? 'Kéo để di chuyển bản đồ, chạm để ghim vị trí.'
+            : 'Đang tải bản đồ…'}
+      </p>
       <div className="picker">
         <canvas
           ref={ref}
@@ -162,9 +185,9 @@ function Picker({ atlas, initial, pick }) {
           }}
           onPointerCancel={() => (drag.current = null)}
           onPointerUp={(e) => {
-            if (drag.current && !drag.current.moved) {
+            if (drag.current && !drag.current.moved && displayed.current) {
               nearby.clear()
-              set(invert(cam, ...xy(e), w, h))
+              set(invert(displayed.current, ...xy(e), w, h))
             }
             drag.current = null
           }}

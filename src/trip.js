@@ -10,6 +10,24 @@ export const palette = [
   '#ffaf61',
   '#ba91ff',
   '#ffdf6c',
+  '#22d3ee',
+  '#ff684f',
+  '#b1ec57',
+  '#818cf8',
+  '#ef78e2',
+  '#f1f5f9',
+  '#1469ef',
+  '#de174c',
+  '#08a579',
+  '#ef7b10',
+  '#9142f4',
+  '#eab308',
+  '#0891b2',
+  '#c53722',
+  '#65a30d',
+  '#5046df',
+  '#c026ad',
+  '#273854',
 ]
 export const vehicles = {
   plane: 'Máy bay',
@@ -85,8 +103,8 @@ export function distance(a, b) {
   return 2 * 6371.0088 * Math.asin(Math.sqrt(clamp(h)))
 }
 export const km = (n) => Math.round(n).toLocaleString('vi-VN') + ' km'
-export const region = (code) =>
-  code ? new Intl.DisplayNames('vi', { type: 'region' }).of(code) : 'Tùy chỉnh'
+const regions = new Intl.DisplayNames('vi', { type: 'region' })
+export const region = (code) => (code ? regions.of(code) : 'Tùy chỉnh')
 export const ease = (t) => {
   t = clamp(t)
   return t * t * (3 - 2 * t)
@@ -114,6 +132,37 @@ export function formatTime(seconds) {
     (fraction ? '.' + fraction : '')
   )
 }
+function curvature(mode) {
+  return ['plane', 'paper', 'helicopter'].includes(mode) ? 0.68 : 0.19
+}
+
+// A reversed chord has the opposite normal, so group each direction separately.
+// At t = 1/2 the distance from the chord is bend × chord length / 4.
+function separateRoutes(points) {
+  const groups = new Map()
+  const key = (p) =>
+    Math.round(wrap(p.lon) * 1e6) + ',' + Math.round(p.lat * 1e6)
+  for (let i = 1; i < points.length; i++) {
+    const b = points[i]
+    if (!b.d) continue
+    const route = key(points[i - 1]) + '>' + key(b)
+    if (!groups.has(route)) groups.set(route, [])
+    groups.get(route).push(b)
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    // Keep ground travel on the inside, with a stable order for equal modes.
+    group.sort((a, b) => curvature(a.mode) - curvature(b.mode))
+    const center =
+      group.reduce((sum, p) => sum + curvature(p.mode), 0) / group.length
+    const span = Math.min(0.96, 0.32 * (group.length - 1))
+    const start = clamp(center - span / 2, 0.15, 1.11 - span)
+    group.forEach((p, i) => {
+      p.bend = start + (span * i) / (group.length - 1)
+      p.lanes = group.length
+    })
+  }
+}
 export function timeline(trip) {
   const points = []
   let cursor = trip.globe ? Math.round(2.2 * FPS) : 0,
@@ -128,6 +177,7 @@ export function timeline(trip) {
     cursor += frames
     points.push({ ...p, x, y: -p.lat, start, end: cursor / FPS, frames, d })
   }
+  separateRoutes(points)
   const frames = cursor + Math.round((trip.stats ? 2.8 : 0.6) * FPS)
   return {
     points,
@@ -142,7 +192,7 @@ export function timeline(trip) {
 export function arc(a, b, t) {
   const dx = b.x - a.x,
     dy = b.y - a.y,
-    k = ['plane', 'paper', 'helicopter'].includes(b.mode) ? 0.68 : 0.19
+    k = b.bend ?? curvature(b.mode)
   return {
     x: mix(a.x, b.x, t) + dy * k * t * (1 - t),
     y: mix(a.y, b.y, t) - dx * k * t * (1 - t),

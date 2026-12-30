@@ -49,8 +49,55 @@ try {
   await page.fill('input[name=confirm]', newPassword)
   await click('Lưu mật khẩu')
   await page.waitForSelector('.play:enabled')
+  assert.ok(
+    page.workers().some((worker) => worker.url().includes('map.worker')),
+  )
+  await page.waitForFunction(
+    () => document.querySelector('.screen canvas').width > 300,
+  )
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: process.env.SCREENSHOTS + '/chinh-sua.png' })
+  if (process.env.BENCHMARK_PREVIEW) {
+    await page.waitForTimeout(950)
+    const stats = await page.evaluate(async () => {
+      // Each render wraps all canvas operations in one outer save/restore.
+      const ctx = document.querySelector('.screen canvas').getContext('2d')
+      const times = []
+      let depth = 0
+      ctx.save = function () {
+        if (depth++ === 0) times.push(performance.now())
+        CanvasRenderingContext2D.prototype.save.call(this)
+      }
+      ctx.restore = function () {
+        depth--
+        CanvasRenderingContext2D.prototype.restore.call(this)
+      }
+      const play = document.querySelector('.play')
+      play.click()
+      const deadline = performance.now() + 45000
+      do {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        if (performance.now() > deadline) throw Error('Playback timed out')
+      } while (play.getAttribute('aria-label') !== 'Phát')
+      delete ctx.save
+      delete ctx.restore
+      const gaps = times
+        .slice(1)
+        .map((t, i) => t - times[i])
+        .sort((a, b) => a - b)
+      return {
+        frames: times.length,
+        fps:
+          Math.round(((1000 * gaps.length) / (times.at(-1) - times[0])) * 10) /
+          10,
+        p95ms: Math.round(gaps[Math.floor(gaps.length * 0.95)]),
+        maxMs: Math.round(gaps.at(-1)),
+        over50ms: gaps.filter((ms) => ms > 50).length,
+      }
+    })
+    assert.ok(stats.frames > 1)
+    console.log('Preview', stats)
+  }
   await click('Tài khoản')
   await click('Quản lý tài khoản')
   await click('Tạo tài khoản')
@@ -70,6 +117,7 @@ try {
   await page.locator('.places button').first().click()
   await click('Thêm địa điểm')
   await click('Ghim trên bản đồ')
+  await page.getByText('Kéo để di chuyển bản đồ', { exact: false }).waitFor()
   await page.locator('.picker canvas').click()
   await click('Tìm quanh điểm ghim')
   await page.getByText('7 Rue de Rivoli', { exact: false }).waitFor()
@@ -97,6 +145,9 @@ try {
     await page.screenshot({
       path: process.env.SCREENSHOTS + '/phuong-tien.png',
     })
+  assert.equal(await page.locator('.swatches button').count(), 24)
+  await click('#9142f4')
+  assert.equal(await page.getByLabel('Màu tùy chỉnh').inputValue(), '#9142f4')
   await click('Xe máy')
   await page.getByLabel('Thời gian chặng', { exact: true }).fill('185')
   await page.getByLabel('Đơn vị thời gian').selectOption('frames')
@@ -109,15 +160,74 @@ try {
   await page.getByText('Tour Eiffel', { exact: true }).waitFor()
   await page.waitForSelector('.play:enabled')
   assert.match(await page.locator('.leg small').first().innerText(), /03:05$/)
+  assert.equal(
+    await page
+      .locator('.leg')
+      .first()
+      .evaluate((el) => el.style.getPropertyValue('--leg')),
+    '#9142f4',
+  )
   await click('Phát')
-  await page.waitForTimeout(660)
+  const seek = page.getByLabel('Tua video')
+  await page.waitForFunction(
+    () => Number(document.querySelector('.scrub input').value) > 0.5,
+  )
   await click('Tạm dừng')
-  assert.ok(Number(await page.locator('.scrub input').inputValue()) > 0)
+  const paused = await seek.inputValue()
+  assert.ok(Number(paused) > 0)
+  await page.waitForTimeout(200)
+  assert.equal(await seek.inputValue(), paused)
+  await click('Về đầu')
+  await page.waitForFunction(
+    () => Number(document.querySelector('.scrub input').value) === 0,
+  )
+  await seek.press('End')
+  await page.waitForFunction(() => {
+    const input = document.querySelector('.scrub input')
+    return (
+      input.value === input.max &&
+      document.querySelector('.played').style.width === '100%'
+    )
+  })
+  await seek.press('Home')
+  await page.waitForFunction(
+    () => document.querySelector('.played').style.width === '0%',
+  )
+  await click('Toàn màn hình')
+  await page.getByLabel('Tỷ lệ video').selectOption('16:9')
+  await page.waitForFunction(() => {
+    const c = document.querySelector('.screen canvas')
+    return c.width * 9 === c.height * 16
+  })
+  await click('Thu nhỏ')
+  await page.getByLabel('Tỷ lệ video').selectOption('9:16')
+  await page.waitForFunction(() => {
+    const c = document.querySelector('.screen canvas')
+    return c.width * 16 === c.height * 9
+  })
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth),
     390,
   )
+  await page.locator('.leg button').first().click()
+  await page.locator('.swatches').scrollIntoViewIfNeeded()
+  assert.ok(
+    await page
+      .locator('dialog')
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  )
+  assert.equal(
+    await page
+      .locator('.swatches [aria-pressed=true]')
+      .getAttribute('aria-label'),
+    '#9142f4',
+  )
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({
+      path: process.env.SCREENSHOTS + '/mau-chang-mobile.png',
+    })
+  await click('Đóng')
   assert.deepEqual(errors, [])
   console.log('UI checks passed')
 } catch (e) {

@@ -33,7 +33,7 @@ import {
   Globe2,
   CloudCheck,
 } from 'lucide-react'
-import { loadAtlas } from './map'
+import { readMap } from './browserAtlas'
 import {
   example,
   defaults,
@@ -71,19 +71,6 @@ const icons = {
   helicopter: Helicopter,
 }
 const blank = { ...defaults, title: 'Hành trình mới' }
-const readMap = () =>
-  loadAtlas(
-    (name) => fetch('/map/' + name).then((r) => r.json()),
-    async (name) => {
-      const img = new Image()
-      img.src = '/map/' + name
-      await img.decode()
-      return img
-    },
-    (width, height) =>
-      Object.assign(document.createElement('canvas'), { width, height }),
-  )
-
 function VehicleIcon({ mode }) {
   const ref = useRef()
   useEffect(() => {
@@ -135,24 +122,31 @@ function Leg({ p, from, speed, close, save }) {
             )
           })}
         </div>
-        <b>Màu đường đi</b>
+        <div className="route-color">
+          <b>Màu đường đi</b>
+          <label title="Chọn màu tùy chỉnh">
+            <input
+              aria-label="Màu tùy chỉnh"
+              type="color"
+              value={state.color}
+              onChange={(e) => set({ ...state, color: e.target.value })}
+            />
+            {state.color.toUpperCase()} <ChevronDown />
+          </label>
+        </div>
         <div className="swatches">
           {palette.map((color) => (
             <button
               aria-label={color}
+              aria-pressed={state.color.toLowerCase() === color}
+              title={color.toUpperCase()}
               key={color}
               style={{ background: color }}
               onClick={() => set({ ...state, color })}
             >
-              {state.color === color && <Check />}
+              {state.color.toLowerCase() === color && <Check />}
             </button>
           ))}
-          <input
-            aria-label="Màu tùy chỉnh"
-            type="color"
-            value={state.color}
-            onChange={(e) => set({ ...state, color: e.target.value })}
-          />
         </div>
         <div className="timing">
           <label htmlFor="leg-time">Thời gian chặng ở tốc độ {speed}×</label>
@@ -458,15 +452,29 @@ export default function Editor({ user }) {
     seekTo({ t: item.doc === example ? 3.4 : 0, teaser: item.doc === example })
   }
   useEffect(() => {
-    Promise.all([readMap(), document.fonts.load('23px VoyageMap')])
-      .then(([map]) => setAtlas(map))
-      .catch(() => tell('Không tải được bản đồ. Hãy tải lại trang.'))
+    let closed = false,
+      map
+    async function loadMap() {
+      try {
+        map = await readMap()
+        if (closed) return map.dispose?.()
+        await document.fonts.load('23px VoyageMap')
+        if (!closed) setAtlas(map)
+      } catch {
+        tell('Không tải được bản đồ. Hãy tải lại trang.')
+      }
+    }
+    loadMap()
     api('projects')
       .then((data) => {
         list(data)
         if (data.length) load(data[0])
       })
       .catch((e) => tell(e.message))
+    return () => {
+      closed = true
+      map?.dispose?.()
+    }
   }, [])
   useEffect(() => {
     if (!dirty) return

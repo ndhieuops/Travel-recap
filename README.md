@@ -50,8 +50,8 @@ Trên cơ sở dữ liệu trống, ứng dụng tự tạo **admin / admin**. �
 - Bấm avatar ở góc trên bên phải để quản lý tài khoản. Khi mất quyền truy cập, người có quyền máy chủ chạy `docker compose exec voyage node server/admin.js admin --reset` để đặt lại và thu hồi các phiên cũ.
 - Vào **Quản lý tài khoản → Tạo tài khoản**. Tên gồm 3–40 ký tự chữ Latin không dấu, số, dấu gạch ngang, gạch dưới hoặc chấm. Mật khẩu dài 10–128 ký tự. Quản trị viên có thể khóa, mở khóa và cấp lại mật khẩu thành viên. Không có đăng ký công khai. Mỗi tài khoản chỉ truy cập dự án và tệp xuất của chính mình.
 - Mở **Dự án** để tạo mới, dùng mẫu Việt Nam hoặc lưu bản sao. Bấm tên để đổi tên, bấm **Lưu** để lưu lên máy chủ. Nếu hai cửa sổ sửa cùng dự án, phiên bản cũ bị chặn ghi đè và có thể lưu thành bản sao.
-- Thêm điểm bằng tên thành phố, mã sân bay IATA hoặc ghim trên bản đồ. Kéo thả để sắp xếp hoặc dùng dấu ba chấm để di chuyển, đổi tên và xóa. Chọn phương tiện giữa hai điểm để chỉnh loại, màu và thời lượng. Có 13 phương tiện và hình thức di chuyển.
-- **Bản đồ** có bốn kiểu nền, ba kiểu nhãn, tùy chọn ẩn nhãn và quốc kỳ. **Hiệu ứng** điều chỉnh tốc độ, địa cầu, camera và thống kê. Nút phát hoặc phím cách xem trước. Kéo thanh thời gian để tua.
+- Thêm điểm bằng tên thành phố, mã sân bay IATA hoặc ghim trên bản đồ. Kéo thả để sắp xếp hoặc dùng dấu ba chấm để di chuyển, đổi tên và xóa. Chọn phương tiện giữa hai điểm để chỉnh loại, màu và thời lượng. Có 13 phương tiện và hình thức di chuyển. Chọn một trong 24 màu hoặc bấm mã màu để tự chọn. Khi đi nhiều lần giữa cùng hai tọa độ, từng lượt có một đường cong riêng. Chiều về nằm bên đối diện. Màu đã lưu được giữ nguyên.
+- **Bản đồ** có bốn kiểu nền, ba kiểu nhãn, tùy chọn ẩn nhãn và quốc kỳ. **Hiệu ứng** điều chỉnh tốc độ, địa cầu, camera và thống kê. Nút phát hoặc phím cách xem trước. Kéo thanh thời gian để tua. Trên trình duyệt hỗ trợ Web Worker và OffscreenCanvas, ứng dụng dựng trước nền bản đồ trên luồng riêng. Bộ đệm chỉ giữ một số khung nền gần vị trí đang phát. Độ phân giải xem trước thay đổi theo kích thước màn hình. Video xuất trên máy chủ luôn dùng độ phân giải đã chọn và 30 fps.
 - Bấm phương tiện giữa hai điểm, nhập số giây, phút, giờ hoặc số khung hình thực tế ở tốc độ hiện tại. Có thể dùng cùng thời gian cho tất cả các chặng. Nếu đổi tốc độ sau đó, thời gian sẽ thay đổi theo. Không đặt trần thời lượng chặng, tổng số khung hình hoặc thời gian chạy tiến trình dựng.
 - Xuất vuông 1080×1080, ngang 1920×1080 hoặc dọc 1080×1920. Tệp giữ khoảng 1 giờ, tải về trước khi khởi động lại dịch vụ. Tối đa 100 dự án mỗi tài khoản, 50 điểm mỗi dự án, 30 yêu cầu xuất mỗi giờ cho một người. Một tiến trình dựng mỗi lần, hàng đợi tối đa 12 việc kể cả việc đang chạy. Mỗi người có tối đa một việc chờ hoặc đang chạy.
 
@@ -101,6 +101,8 @@ Dùng cổng 8080 mặc định hoặc đặt PORT. Bản dev dùng HTTP và Vit
 ```sh
 ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_read_frames,duration -of json video.mp4
 ```
+
+Dùng `CHROMIUM_PATH=/usr/bin/chromium BENCHMARK_PREVIEW=1 npm run test:ui` để đo tốc độ vẽ hành trình mẫu trong Chromium. Kết quả gồm fps trung bình, phân vị 95 và khoảng cách lớn nhất giữa hai lần vẽ, số lần cách nhau trên 50 ms. Khi so sánh, sử dụng cùng trình duyệt và thiết bị.
 
 Chạy `node tests/long-export.mjs` để xuất và kiểm chứng chuyến bay 185 giây, tổng cộng 190 giây và 5.700 khung hình.
 

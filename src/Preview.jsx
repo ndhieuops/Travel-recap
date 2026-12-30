@@ -5,8 +5,10 @@ import React, {
   useMemo,
   useLayoutEffect,
 } from 'react'
-import { renderer } from './render'
-import { timeline, formats, clamp, formatTime } from './trip'
+import { renderer, viewAt } from './render'
+import { mapCache } from './browserAtlas'
+import { covers } from './map'
+import { timeline, formats, formatTime } from './trip'
 import { Icon } from './ui'
 import {
   Play,
@@ -19,29 +21,58 @@ import {
   Ratio,
 } from 'lucide-react'
 
+function clock(n) {
+  const label = formatTime(Math.floor(n * 10 + 0.0001) / 10)
+  return label.includes('.') ? label : label + '.0'
+}
+
 export function Preview({ atlas, trip, apply, seek, modal }) {
   const canvas = useRef(),
-    teaser = useRef(true)
-  const draw = useMemo(() => atlas && renderer(atlas), [atlas])
-  const [full, expand] = useState(false),
+    teaser = useRef(true),
+    position = useRef(0)
+  const elapsed = useRef(),
+    played = useRef(),
+    slider = useRef(),
+    wake = useRef()
+  const [ready, setReady] = useState(false),
+    [full, expand] = useState(false),
     [playing, play] = useState(false),
-    [loop, repeat] = useState(false)
-  const [time, setTime] = useState(0)
-  const { duration, points } = useMemo(() => timeline(trip), [trip])
+    [loop, repeat] = useState(false),
+    [failed, fail] = useState(false)
+  const tl = useMemo(() => timeline(trip), [trip])
+  const { duration, points } = tl
   const [w, h] = formats[trip.aspect],
     valid = points.length >= 2
-  const t = Math.min(time, duration)
-  useEffect(() => {
+  const draw = useMemo(() => atlas && renderer(atlas), [atlas])
+  const cache = useMemo(
+    () =>
+      atlas &&
+      mapCache(
+        atlas,
+        () => wake.current?.(),
+        () => {
+          play(false)
+          fail(true)
+        },
+      ),
+    [atlas],
+  )
+  useEffect(() => () => cache?.dispose(), [cache])
+
+  function scrub(t, intro = false) {
     play(false)
-    teaser.current = !!seek.teaser
-    setTime(seek.t)
-  }, [seek])
+    teaser.current = intro
+    position.current = t
+    wake.current?.()
+  }
+  useLayoutEffect(() => scrub(seek.t, !!seek.teaser), [seek])
   useEffect(() => {
     if (modal) play(false)
   }, [modal])
   function toggle() {
-    if (!valid || !atlas) return
-    if (!playing && (t >= duration || teaser.current)) setTime(0)
+    if (!valid || !atlas || failed) return
+    if (!playing && (position.current >= duration || teaser.current))
+      position.current = 0
     teaser.current = false
     play(!playing)
   }
@@ -60,30 +91,134 @@ export function Preview({ atlas, trip, apply, seek, modal }) {
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   })
-  useEffect(() => {
-    if (!playing) return
-    const start = performance.now() - t * 1000
-    let id
+
+  useLayoutEffect(() => {
+    if (!draw || failed) return
+    const node = canvas.current,
+      ctx = node.getContext('2d', { alpha: false })
+    let id,
+      start,
+      width,
+      height,
+      unit,
+      active,
+      lastDrawn,
+      nextScan = 0
+    function schedule() {
+      if (id == null) id = requestAnimationFrame(tick)
+    }
+    function resize() {
+      // Match the screen's physical pixels, preserving the exact output ratio.
+      const ratio = Math.min(devicePixelRatio || 1, 2)
+      const step = w === h ? 1 : w > h ? 16 : 9
+      width = Math.min(
+        w,
+        Math.max(1, Math.ceil((node.clientWidth * ratio) / step)) * step,
+      )
+      height = Math.round((width * h) / w)
+      unit = Math.min(width, height) / 800
+      active = null
+      lastDrawn = undefined
+      schedule()
+    }
+    const view = (t) => viewAt(trip, tl, width, height, t)
+    const getTile = (cam, ahead) =>
+      cache.tile(cam, trip.theme, width, height, unit, ahead)
+    // Only request the first missing background. Rescan from the current
+    // playback position after it arrives, so a seek never queues stale work.
+    function prefetch(t, tile) {
+      if (cache.busy || !valid || (playing && performance.now() < nextScan))
+        return
+      if (tile) cache.touch(tile)
+      if (trip.globe && t < 1.2 && !cache.globe(points[0], trip.theme)) return
+      const stop = Math.min(duration, t + 2)
+      let prev = tile
+      const used = new Set(tile ? [tile] : [])
+      for (
+        let next = Math.max(t + 1 / 30, trip.globe ? 0.8 : 0);
+        next <= stop;
+        next += 1 / 30
+      ) {
+        const { cam } = view(next)
+        if (prev && covers(prev, cam, width, height)) continue
+        if (used.size >= cache.limit) break
+        prev = getTile(cam, view(Math.min(duration, next + 0.075)).cam)
+        if (!prev) return
+        used.add(prev)
+      }
+      nextScan = performance.now() + 100
+    }
     function tick(now) {
-      const n = Math.max(0, (now - start) / 1000)
-      if (n >= duration && !loop) {
-        setTime(duration)
-        play(false)
+      id = null
+      const seconds =
+        playing && start != null
+          ? Math.max(0, (now - start) / 1000)
+          : position.current
+      const t =
+        playing && loop ? seconds % duration : Math.min(seconds, duration)
+      const scene = view(t)
+      if (scene.fading > 0) {
+        scene.globe = cache.globe(points[0], trip.theme)
+      }
+      if (scene.fading < 1) {
+        if (!active || !covers(active, scene.cam, width, height))
+          active = getTile(scene.cam)
+        scene.tile = active
+      }
+      if (
+        (scene.fading > 0 && !scene.globe) ||
+        (scene.fading < 1 && !scene.tile)
+      ) {
+        // Wait at this position for a cold tile, even on very short legs.
+        // The worker will wake the player when the missing image arrives.
+        position.current = t
+        start = undefined
         return
       }
-      setTime(n % duration)
-      id = requestAnimationFrame(tick)
+      if (node.width !== width || node.height !== height) {
+        node.width = width
+        node.height = height
+      }
+      if (start == null) start = now - t * 1000
+      if (lastDrawn !== t) {
+        draw(ctx, trip, t, tl, scene)
+        if (lastDrawn == null) setReady(true)
+        lastDrawn = t
+      }
+      position.current = t
+      const label = clock(t)
+      if (elapsed.current.textContent !== label)
+        elapsed.current.textContent = label
+      played.current.style.width = (t / duration) * 100 + '%'
+      slider.current.value = t
+      if (playing && t === duration) play(false)
+      else if (playing) schedule()
+      prefetch(teaser.current || t === duration ? 0 : t, scene.tile)
     }
-    id = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(id)
-  }, [playing, loop, duration])
-  useLayoutEffect(() => {
-    if (draw) draw(canvas.current.getContext('2d'), trip, t)
-  }, [trip, t, draw])
-  const clock = (n) => {
-    const label = formatTime(Math.floor(n * 10 + 0.0001) / 10)
-    return label.includes('.') ? label : label + '.0'
-  }
+    wake.current = schedule
+    const observer = new ResizeObserver(resize)
+    observer.observe(node)
+    resize()
+    return () => {
+      cancelAnimationFrame(id)
+      observer.disconnect()
+      wake.current = null
+    }
+  }, [
+    draw,
+    failed,
+    cache,
+    trip,
+    tl,
+    w,
+    h,
+    playing,
+    loop,
+    duration,
+    points,
+    valid,
+  ])
+
   return (
     <section className={'stage ' + (full ? 'full' : '')}>
       <div className="bar">
@@ -112,38 +247,31 @@ export function Preview({ atlas, trip, apply, seek, modal }) {
       <div className="screen">
         <canvas
           ref={canvas}
-          width={w}
-          height={h}
           style={{
             aspectRatio: w + '/' + h,
             width: 'min(100cqw, ' + (100 * w) / h + 'cqh)',
           }}
           onClick={toggle}
         />
-        {(!atlas || !valid) && (
+        {(failed || !ready || !valid) && (
           <p>
-            {atlas
-              ? 'Thêm ít nhất hai địa điểm để xem hành trình.'
-              : 'Đang tải bản đồ…'}
+            {failed
+              ? 'Không tải được bản đồ. Hãy tải lại trang.'
+              : ready
+                ? 'Thêm ít nhất hai địa điểm để xem hành trình.'
+                : 'Đang tải bản đồ…'}
           </p>
         )}
       </div>
       <div className="playback">
-        <Icon
-          label="Về đầu"
-          disabled={!valid}
-          onClick={() => {
-            play(false)
-            setTime(0)
-          }}
-        >
+        <Icon label="Về đầu" disabled={!valid} onClick={() => scrub(0)}>
           <SkipBack />
         </Icon>
         <button
           className="play"
           aria-label={playing ? 'Tạm dừng' : 'Phát'}
           onClick={toggle}
-          disabled={!valid || !atlas}
+          disabled={!valid || !atlas || failed}
         >
           {playing ? (
             <Pause fill="currentColor" />
@@ -151,7 +279,7 @@ export function Preview({ atlas, trip, apply, seek, modal }) {
             <Play fill="currentColor" />
           )}
         </button>
-        <span>{clock(t)}</span>
+        <span ref={elapsed}>{clock(0)}</span>
         <div className="scrub">
           <div className="legs">
             {points.map((p, i) => (
@@ -166,22 +294,16 @@ export function Preview({ atlas, trip, apply, seek, modal }) {
               />
             ))}
           </div>
-          <div
-            className="played"
-            style={{ width: clamp(t / duration) * 100 + '%' }}
-          />
+          <div className="played" ref={played} />
           <input
             aria-label="Tua video"
             type="range"
-            value={t}
+            ref={slider}
+            defaultValue={0}
             max={duration}
             step="any"
             disabled={!valid}
-            onChange={(e) => {
-              play(false)
-              teaser.current = false
-              setTime(Number(e.target.value))
-            }}
+            onChange={(e) => scrub(Number(e.target.value))}
           />
         </div>
         <span>{clock(duration)}</span>

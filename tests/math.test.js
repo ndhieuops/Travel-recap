@@ -93,3 +93,68 @@ test('Time is accumulated in whole frames across hours and speed changes', () =>
   assert.equal(result.frames, 49 * 108001 + 150)
   near(result.duration, result.frames / 30)
 })
+
+test('Repeated legs have unique offsets while keeping timing, distance and endpoints', () => {
+  const a = stop('A', '', 179, 30)
+  const b = stop('B', '', -178, 35)
+  const modes = ['plane', 'bus', 'train', 'plane', 'car', 'plane', 'paper']
+  const trip = {
+    ...example,
+    stops: modes.map((mode, i) => ({
+      ...(i % 2 ? b : a),
+      mode,
+      name: String(i),
+    })),
+  }
+  const tl = timeline(trip)
+  const p = tl.points
+  assert.equal(tl.frames, 6 * 72 + 150)
+  near(tl.total, 6 * distance(a, b))
+  assert.equal(tl.count, 2)
+  assert.ok(trip.stops.every((stop) => !('bend' in stop)))
+  const dx = p[1].x - p[0].x,
+    dy = p[1].y - p[0].y
+  for (const fraction of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+    const offsets = []
+    for (let i = 1; i < p.length; i++) {
+      const from = p[i - 1],
+        to = p[i]
+      const pt = arc(from, to, fraction)
+      // Signed perpendicular displacement divided by the chord length.
+      const offset =
+        ((pt.x - p[0].x) * dy - (pt.y - p[0].y) * dx) / (dx ** 2 + dy ** 2)
+      assert.equal(Math.sign(offset), i % 2 ? 1 : -1)
+      assert.ok(
+        offsets.every(
+          (old) => Math.abs(old - offset) >= 0.29 * fraction * (1 - fraction),
+        ),
+      )
+      offsets.push(offset)
+      for (const t of [0, 1]) {
+        const endpoint = arc(from, to, t)
+        near(endpoint.x, p[i - 1 + t].x)
+        near(endpoint.y, p[i - 1 + t].y)
+      }
+    }
+  }
+  for (const [w, h] of Object.values(formats)) {
+    for (let i = 66; i < tl.end * 30; i++) {
+      const { cam, index, progress } = camera(trip, tl, w, h, i / 30)
+      const pt = project(cam, arc(p[index - 1], p[index], progress), w, h)
+      assert.ok(pt.x >= 0 && pt.x <= w && pt.y >= 0 && pt.y <= h)
+    }
+  }
+})
+test('One-off routes keep their shape, including after stops are removed', () => {
+  for (const mode of ['plane', 'car']) {
+    const [a, b] = example.stops
+    const [start, end] = timeline({
+      ...example,
+      stops: [a, { ...b, mode }],
+    }).points
+    const mid = arc(start, end, 0.5)
+    const k = mode === 'plane' ? 0.68 : 0.19
+    near(mid.x, (start.x + end.x) / 2 + ((end.y - start.y) * k) / 4)
+    near(mid.y, (start.y + end.y) / 2 - ((end.x - start.x) * k) / 4)
+  }
+})

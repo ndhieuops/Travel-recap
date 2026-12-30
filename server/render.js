@@ -10,7 +10,8 @@ process.once('message', async ({ trip, file }) => {
     [w, h] = formats[trip.aspect],
     canvas = atlas.makeCanvas(w, h)
   const ctx = canvas.getContext('2d'),
-    frames = timeline(trip).frames
+    tl = timeline(trip),
+    { frames } = tl
   const ff = spawn(
     'ffmpeg',
     [
@@ -58,7 +59,7 @@ process.once('message', async ({ trip, file }) => {
   process.once('disconnect', abort)
   process.once('SIGTERM', abort)
   for (let i = 0; i < frames; i++) {
-    draw(ctx, trip, i / FPS)
+    draw(ctx, trip, i / FPS, tl)
     if (!ff.stdin.write(canvas.data())) await once(ff.stdin, 'drain')
     if (i % FPS === 0 || i + 1 === frames) process.send(i + 1)
   }

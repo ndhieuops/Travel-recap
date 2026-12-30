@@ -96,6 +96,7 @@ export async function loadAtlas(json, image, makeCanvas) {
     shapes,
     countries,
     cities,
+    nearby: indexCities(cities),
     terrain,
     flags,
     makeCanvas,
@@ -163,23 +164,18 @@ export function paintMap(c, atlas, cam, theme, unit, details = true) {
             Math.abs(v[i + 1] - y) * sy < 0.75
           )
             continue
-          const skip =
-            (x < x0 && v[i] < x0) ||
-            (x > x1 && v[i] > x1) ||
-            (y < top && v[i + 1] < top) ||
-            (y > bottom && v[i + 1] > bottom)
-          x = v[i]
-          y = v[i + 1]
+          // Only skip a vertex when both incident segments lie beyond
+          // the SAME edge. This preserves polygon winding at viewport corners.
           if (
-            layer >= 2 &&
-            skip &&
             i < v.length - 2 &&
-            ((x < x0 && v[i + 2] < x0) ||
-              (x > x1 && v[i + 2] > x1) ||
-              (y < top && v[i + 3] < top) ||
-              (y > bottom && v[i + 3] > bottom))
+            ((x < x0 && v[i] < x0 && v[i + 2] < x0) ||
+              (x > x1 && v[i] > x1 && v[i + 2] > x1) ||
+              (y < top && v[i + 1] < top && v[i + 3] < top) ||
+              (y > bottom && v[i + 1] > bottom && v[i + 3] > bottom))
           )
             continue
+          x = v[i]
+          y = v[i + 1]
           c.lineTo((x - x0) * sx, (y - top) * sy)
         }
       }
@@ -217,36 +213,63 @@ export function paintMap(c, atlas, cam, theme, unit, details = true) {
     c.fill('evenodd')
   }
 }
-// Keep a larger map under the moving camera. Only re-rasterize at the
-// boundary or when zoom changes enough to affect visible resolution.
+// A tile covers the view if the inverse-projected viewport fits fully
+// inside it and zoom will not magnify the source by more than 1 / minScale.
+export function covers(tile, cam, w, h, minScale = 0.81) {
+  const { cam: base, bitmap } = tile
+  const inside = (delta, scale, ratio, view, size) =>
+    ratio >= minScale && 2 * Math.abs(delta) * scale + view * ratio <= size
+  return (
+    inside(cam.x - base.x, base.sx, base.sx / cam.sx, w, bitmap.width) &&
+    inside(cam.y - base.y, base.sy, base.sy / cam.sy, h, bitmap.height)
+  )
+}
+
+// Browser workers bake the roads into an oversized tile. MP4 rendering
+// draws road vectors directly at the target resolution on every frame.
+export const TILE_MARGIN = 1.45
+export function renderTile(atlas, { cam, theme, w, h, u, point }) {
+  if (point) return makeGlobe(atlas, point, theme)
+  const bitmap = atlas.makeCanvas(
+    Math.ceil(w * TILE_MARGIN),
+    Math.ceil(h * TILE_MARGIN),
+  )
+  const c = bitmap.getContext('2d')
+  paintMap(c, atlas, cam, theme, u)
+  if (cam.sy / u > 30) streets(c, atlas, cam, theme, u, true)
+  return bitmap
+}
+
 export function mapPainter(atlas) {
-  let buf, base, oldTheme
-  return (ctx, cam, theme, u, labels = true, omit = []) => {
+  let base
+  return (ctx, cam, theme, u, omit = [], tile) => {
     const { width: w, height: h } = ctx.canvas
-    const bw = Math.ceil(w * 1.35),
-      bh = Math.ceil(h * 1.35)
-    if (!buf || buf.width !== bw || buf.height !== bh) {
-      buf = atlas.makeCanvas(bw, bh)
-      base = null
+    if (!tile) {
+      if (
+        !base ||
+        base.theme !== theme ||
+        base.u !== u ||
+        base.w !== w ||
+        base.h !== h
+      ) {
+        const bitmap = atlas.makeCanvas(
+          Math.ceil(w * 1.35),
+          Math.ceil(h * 1.35),
+        )
+        base = { bitmap, theme, w, h, u, cam: null }
+      }
+      if (!base.cam || !covers(base, cam, w, h)) {
+        base.cam = cam
+        paintMap(base.bitmap.getContext('2d'), atlas, cam, theme, u)
+      }
     }
-    const inside = (n, len, full, s) =>
-      n * s + (len * s) / 2 <= full / 2 && s > 0.81
-    if (
-      !base ||
-      oldTheme !== theme ||
-      !inside(Math.abs(cam.x - base.x) * cam.sx, w, bw, base.sx / cam.sx) ||
-      !inside(Math.abs(cam.y - base.y) * cam.sy, h, bh, base.sy / cam.sy)
-    ) {
-      base = { ...cam }
-      oldTheme = theme
-      paintMap(buf.getContext('2d'), atlas, base, theme, u)
-    }
-    const sw = (w * base.sx) / cam.sx,
-      sh = (h * base.sy) / cam.sy
+    const { bitmap, cam: origin } = tile ?? base
+    const sw = (w * origin.sx) / cam.sx,
+      sh = (h * origin.sy) / cam.sy
     ctx.drawImage(
-      buf,
-      (bw - sw) / 2 + (cam.x - base.x) * base.sx,
-      (bh - sh) / 2 + (cam.y - base.y) * base.sy,
+      bitmap,
+      (bitmap.width - sw) / 2 + (cam.x - origin.x) * origin.sx,
+      (bitmap.height - sh) / 2 + (cam.y - origin.y) * origin.sy,
       sw,
       sh,
       0,
@@ -254,8 +277,9 @@ export function mapPainter(atlas) {
       w,
       h,
     )
-    streets(ctx, atlas, cam, theme, u, labels, omit)
-    if (!labels) return
+    if (!tile) streets(ctx, atlas, cam, theme, u)
+    cityLabels(ctx, atlas, cam, theme, u, omit)
+    if (cam.sy / u > 110) return
     ctx.save()
     ctx.textAlign = 'center'
     ctx.fillStyle = styles[theme][7]
@@ -266,17 +290,16 @@ export function mapPainter(atlas) {
       const x = w / 2 + wrap(lon - cam.x) * cam.sx,
         y = h / 2 + (-lat - cam.y) * cam.sy
       if (
-        omit.some(
-          (p) =>
-            Math.abs(wrap(p.lon - lon)) * cam.sx < 100 * u &&
-            Math.abs(p.lat - lat) * cam.sy < 90 * u,
-        ) ||
         x < 0 ||
         x > w ||
         y < 0 ||
         y > h ||
         cam.sy / u < rank * 5 ||
-        cam.sy / u > 110
+        omit.some(
+          (p) =>
+            Math.abs(wrap(p.lon - lon)) * cam.sx < 100 * u &&
+            Math.abs(p.lat - lat) * cam.sy < 90 * u,
+        )
       )
         continue
       if (
@@ -337,8 +360,7 @@ export function makeGlobe(atlas, point, theme) {
   return disc
 }
 
-// Index long paths by all intersecting 4° cells. The road layer is emitted
-// directly to the final canvas every frame, never enlarged from a cached tile.
+// Index long paths by all intersecting 4° cells.
 function indexTiles(lines) {
   const grid = new Map()
   for (const line of lines) {
@@ -359,7 +381,7 @@ function indexTiles(lines) {
     return items
   }
 }
-function streets(c, atlas, cam, theme, u, labels, omit) {
+function streets(c, atlas, cam, theme, u, preview = false) {
   const { width: w, height: h } = c.canvas,
     { sx, sy } = cam,
     z = sy / u
@@ -380,9 +402,23 @@ function streets(c, atlas, cam, theme, u, labels, omit) {
       r = l + w / sx,
       b = t + h / sy
     const trace = ({ coords }) => {
-      c.moveTo((coords[0] - l) * sx, (coords[1] - t) * sy)
-      for (let i = 2; i < coords.length; i += 2)
-        c.lineTo((coords[i] - l) * sx, (coords[i + 1] - t) * sy)
+      let x = (coords[0] - l) * sx,
+        y = (coords[1] - t) * sy
+      c.moveTo(x, y)
+      for (let i = 2; i < coords.length; i += 2) {
+        const X = (coords[i] - l) * sx,
+          Y = (coords[i + 1] - t) * sy
+        if (
+          preview &&
+          i < coords.length - 2 &&
+          Math.abs(x - X) < 0.8 &&
+          Math.abs(y - Y) < 0.8
+        )
+          continue
+        x = X
+        y = Y
+        c.lineTo(x, y)
+      }
     }
     const fade = ease((z - 20) / 60)
     if (z > 45) {
@@ -438,44 +474,84 @@ function streets(c, atlas, cam, theme, u, labels, omit) {
     c.lineWidth = u * weight
     c.stroke()
   }
-  const filled = []
-  if (labels && z > 40) {
-    c.textBaseline = 'middle'
-    c.textAlign = 'center'
-    c.font = 12 * u + 'px VoyageMap'
-    for (const [name, , lon, lat, pop] of atlas.cities) {
-      const x = w / 2 + wrap(lon - cam.x) * sx,
-        y = h / 2 + (-lat - cam.y) * sy
-      if (
-        x < 0 ||
-        y < 0 ||
-        x > w ||
-        y > h ||
-        pop * z * z < 6e8 ||
-        omit.some(
-          (p) =>
-            Math.abs(wrap(p.lon - lon)) * sx < 95 * u &&
-            Math.abs(p.lat - lat) * sy < 78 * u,
-        )
-      )
-        continue
-      if (
-        filled.some(
-          (p) => Math.abs(p.x - x) < 96 * u && Math.abs(p.y - y) < 50 * u,
-        )
-      )
-        continue
-      filled.push({ x, y })
-      c.globalAlpha = 0.78 * ease((z - 40) / 55)
-      c.fillStyle = dark ? '#c2cedd' : '#415066'
-      c.strokeStyle = dark ? '#253239' : '#fff'
-      c.lineWidth = u * 3
-      c.strokeText(name, x, y + 12 * u)
-      c.fillText(name, x, y + 12 * u)
-      c.beginPath()
-      c.arc(x, y, 2 * u, 0, 2 * Math.PI)
-      c.fill()
+  c.restore()
+}
+
+// Keep the original population priority for label collisions, including
+// when the viewport straddles the date line.
+export function indexCities(cities) {
+  const cells = new Map()
+  cities.forEach(([, , lon, lat], i) => {
+    const key = Math.floor(lon / 4) * 100 + Math.floor(-lat / 4)
+    if (!cells.has(key)) cells.set(key, [])
+    cells.get(key).push(i)
+  })
+  return (cam, w, h) => {
+    const x = wrap(cam.x),
+      dx = w / 2 / cam.sx,
+      dy = h / 2 / cam.sy
+    const ids = []
+    for (const center of [x, x - 360, x + 360]) {
+      const l = Math.max(-180, center - dx),
+        r = Math.min(180, center + dx)
+      if (r < l) continue
+      for (let i = Math.floor(l / 4); i <= r / 4; i++)
+        for (
+          let j = Math.floor(Math.max(-90, cam.y - dy) / 4);
+          j <= Math.min(90, cam.y + dy) / 4;
+          j++
+        ) {
+          const cell = cells.get(i * 100 + j)
+          if (cell) ids.push(...cell)
+        }
     }
+    return ids.sort((a, b) => a - b).map((i) => cities[i])
+  }
+}
+function cityLabels(c, atlas, cam, theme, u, omit) {
+  const { width: w, height: h } = c.canvas,
+    { sx, sy } = cam,
+    z = sy / u
+  if (z <= 40) return
+  const dark = ['night', 'forest'].includes(theme)
+  const filled = []
+  c.save()
+  c.lineJoin = 'round'
+  c.textBaseline = 'middle'
+  c.textAlign = 'center'
+  c.font = 12 * u + 'px VoyageMap'
+  for (const [name, , lon, lat, pop] of atlas.nearby(cam, w, h)) {
+    const x = w / 2 + wrap(lon - cam.x) * sx,
+      y = h / 2 + (-lat - cam.y) * sy
+    if (
+      x < 0 ||
+      y < 0 ||
+      x > w ||
+      y > h ||
+      pop * z * z < 6e8 ||
+      omit.some(
+        (p) =>
+          Math.abs(wrap(p.lon - lon)) * sx < 95 * u &&
+          Math.abs(p.lat - lat) * sy < 78 * u,
+      )
+    )
+      continue
+    if (
+      filled.some(
+        (p) => Math.abs(p.x - x) < 96 * u && Math.abs(p.y - y) < 50 * u,
+      )
+    )
+      continue
+    filled.push({ x, y })
+    c.globalAlpha = 0.78 * ease((z - 40) / 55)
+    c.fillStyle = dark ? '#c2cedd' : '#415066'
+    c.strokeStyle = dark ? '#253239' : '#fff'
+    c.lineWidth = u * 3
+    c.strokeText(name, x, y + 12 * u)
+    c.fillText(name, x, y + 12 * u)
+    c.beginPath()
+    c.arc(x, y, 2 * u, 0, 2 * Math.PI)
+    c.fill()
   }
   c.restore()
 }

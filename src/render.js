@@ -454,7 +454,7 @@ export function vehicle(c, mode, angle, time = 0) {
   }
   c.restore()
 }
-function nameTag(c, p, x, y, trip, atlas, boxes, W, H) {
+function nameTag(c, p, x, y, trip, atlas, boxes, W, H, below = false) {
   const white = trip.label === 'white',
     plain = trip.label === 'plain'
   const flag = trip.flags ? flags.indexOf(p.country) : -1
@@ -467,8 +467,8 @@ function nameTag(c, p, x, y, trip, atlas, boxes, W, H) {
   const width = c.measureText(name).width + (flag >= 0 ? 65 : 28),
     height = 46
   const opts = [
-    [-width / 2, -65],
-    [-width / 2, 17],
+    [-width / 2, below ? 17 : -65],
+    [-width / 2, below ? -65 : 17],
     [19, -23],
     [-width - 19, -23],
   ]
@@ -534,37 +534,48 @@ function line(c, a, b, progress, point) {
     tip.y,
   )
   c.lineCap = 'round'
+  const weight = b.lanes ? clamp(4 / b.lanes, 0.38, 1) : 1
   for (const [width, color] of [
-    [22, b.color + '20'],
-    [12, b.color + '55'],
+    [b.lanes ? 12 : 18, b.color + '32'],
+    [8, '#10192d70'],
     [6, b.color],
-    [2.3, '#ffffffdb'],
+    [1.5, '#ffffff90'],
   ]) {
-    c.lineWidth = width
+    c.lineWidth = width * weight
     c.strokeStyle = color
     c.stroke()
   }
 }
+export function viewAt(trip, tl, w, h, t) {
+  if (tl.points.length < 2) {
+    const p = tl.points[0]
+    return {
+      cam: { x: p?.x ?? 106, y: p?.y ?? -16, sx: w / 28, sy: w / 28 },
+      fading: 0,
+    }
+  }
+  return {
+    ...camera(trip, tl, w, h, t),
+    fading: trip.globe ? 1 - ease((t - 0.78) / 0.42) : 0,
+  }
+}
+
 export function renderer(atlas) {
   const map = mapPainter(atlas)
   let globe, key
-  return (ctx, trip, time) => {
+  return (ctx, trip, time, tl = timeline(trip), prepared) => {
     const { width: w, height: h } = ctx.canvas,
       u = Math.min(w, h) / 800,
       W = w / u,
       H = h / u
-    const tl = timeline(trip),
-      t = clamp(time, 0, tl.duration),
+    const t = clamp(time, 0, tl.duration),
       { points, end } = tl
+    const { cam, index, progress, fading } =
+      prepared ?? viewAt(trip, tl, w, h, t)
     ctx.save()
+    if (fading < 1) map(ctx, cam, trip.theme, u, points, prepared?.tile)
     if (points.length < 2) {
       const p = points[0]
-      map(
-        ctx,
-        { x: p?.x ?? 106, y: p?.y ?? -16, sx: w / 28, sy: w / 28 },
-        trip.theme,
-        u,
-      )
       if (p) {
         ctx.scale(u, u)
         circle(ctx, W / 2, H / 2, 9, 'white')
@@ -573,9 +584,6 @@ export function renderer(atlas) {
       ctx.restore()
       return
     }
-    const { cam, index, progress } = camera(trip, tl, w, h, t)
-    const fading = trip.globe ? 1 - ease((t - 0.78) / 0.42) : 0
-    if (fading < 1) map(ctx, cam, trip.theme, u, true, points)
     ctx.scale(u, u)
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'center'
@@ -586,7 +594,7 @@ export function renderer(atlas) {
     if (fading > 0) {
       const p = points[0],
         id = [p.lon, p.lat, trip.theme].join()
-      if (key !== id) {
+      if (!prepared && key !== id) {
         globe = makeGlobe(atlas, p, trip.theme)
         key = id
       }
@@ -595,9 +603,30 @@ export function renderer(atlas) {
       ctx.fillStyle = '#080f1e'
       ctx.fillRect(0, 0, W, H)
       const r = 290 + t * 42 + ease((t - 0.45) / 0.85) * Math.max(W, H) * 0.52
-      ctx.shadowBlur = 40 * u
-      ctx.shadowColor = '#2a80c9'
-      ctx.drawImage(globe, W / 2 - r, H / 2 - r, r * 2, r * 2)
+      if (prepared) {
+        const glow = ctx.createRadialGradient(
+          W / 2,
+          H / 2,
+          r - 1,
+          W / 2,
+          H / 2,
+          r + 55,
+        )
+        glow.addColorStop(0, '#2a80c996')
+        glow.addColorStop(1, '#2a80c900')
+        ctx.fillStyle = glow
+        ctx.fillRect(0, 0, W, H)
+      } else {
+        ctx.shadowBlur = 40 * u
+        ctx.shadowColor = '#2a80c9'
+      }
+      ctx.drawImage(
+        prepared?.globe ?? globe,
+        W / 2 - r,
+        H / 2 - r,
+        r * 2,
+        r * 2,
+      )
       ctx.shadowBlur = 0
       ctx.font = '34px VoyageMap'
       ctx.fillStyle = '#fff'
@@ -645,8 +674,13 @@ export function renderer(atlas) {
       boxes.push({ x: p.x - r, y: p.y - r, w: r * 2, h: r * 2 })
     }
     if (trip.label !== 'none')
-      for (const p of ordered)
-        nameTag(ctx, p, p.x, p.y, trip, atlas, boxes, W, H)
+      for (const p of ordered) {
+        const below =
+          (a.lanes || b.lanes) &&
+          (p === a || p === b) &&
+          p.y > (p === a ? b.y : a.y)
+        nameTag(ctx, p, p.x, p.y, trip, atlas, boxes, W, H, below)
+      }
     if (active) {
       const next = segment(index)(progress + 0.001)
       ctx.save()
