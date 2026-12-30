@@ -4,7 +4,7 @@ Trình biên tập bằng tiếng Việt cho máy chủ riêng. Hình và chuy�
 
 ## Triển khai trên Ubuntu Server 22.04
 
-Cần Docker Engine và plugin Docker Compose v2. [Hướng dẫn cài đặt Docker cho Ubuntu](https://docs.docker.com/engine/install/ubuntu/). Đề xuất khởi đầu 4 vCPU, 4 GB RAM, 10 GB trống và theo dõi dung lượng khi xuất nhiều video. Không cần GPU, khóa API bản đồ hoặc dịch vụ cơ sở dữ liệu ngoài.
+Cần Docker Engine và plugin Docker Compose v2. [Hướng dẫn cài đặt Docker cho Ubuntu](https://docs.docker.com/engine/install/ubuntu/). Đề xuất khởi đầu 4 vCPU, 4 GB RAM, 10 GB trống và theo dõi dung lượng khi xuất nhiều video. Không cần GPU, khóa API bản đồ hoặc dịch vụ cơ sở dữ liệu ngoài. Tìm kiếm trực tuyến là tùy chọn.
 
 ### 1. Chạy dịch vụ HTTP
 
@@ -26,7 +26,7 @@ git pull --ff-only origin main
 docker compose up -d --build
 ```
 
-Truy cập bằng IP LAN thực của máy chạy Docker, ví dụ **http://10.10.0.11:1234**. Giá trị 0.0.0.0 chỉ dùng để lắng nghe, không gán IP mới cho máy chủ. Nếu dùng máy ảo hoặc NAT, kiểm tra IP và chuyển tiếp cổng đến máy chạy Docker. Tệp .env được theo dõi trong Git chỉ chứa HOST_IP và HOST_PORT. Cổng nội bộ container là 8080. Không cần Nginx, chứng chỉ hay tạo mạng Docker thủ công. Để thay IP hoặc cổng mà không thay đổi tệp trong Git, đặt cả hai biến vào .env.local và chạy `docker compose --env-file .env.local up -d --build`. Không lưu bí mật trong .env.
+Truy cập bằng IP LAN thực của máy chạy Docker, ví dụ **http://10.10.0.11:1234**. Giá trị 0.0.0.0 chỉ dùng để lắng nghe, không gán IP mới cho máy chủ. Nếu dùng máy ảo hoặc NAT, kiểm tra IP và chuyển tiếp cổng đến máy chạy Docker. Tệp .env được theo dõi trong Git chỉ chứa cấu hình công khai. Cổng nội bộ container là 8080. Không cần Nginx, chứng chỉ hay tạo mạng Docker thủ công. Để thay IP hoặc cổng mà không thay đổi tệp trong Git, đặt cả hai biến vào .env.local và chạy `docker compose --env-file .env.local up -d --build`. Không lưu bí mật trong .env.
 
 Nếu gặp lỗi `cannot assign requested address` với bản cũ đã build xong, chạy các lệnh sau trong thư mục dự án. Dữ liệu trong volume vẫn được giữ nguyên.
 
@@ -55,7 +55,20 @@ Trên cơ sở dữ liệu trống, ứng dụng tự tạo **admin / admin**. �
 - Bấm phương tiện giữa hai điểm, nhập số giây, phút, giờ hoặc số khung hình thực tế ở tốc độ hiện tại. Có thể dùng cùng thời gian cho tất cả các chặng. Nếu đổi tốc độ sau đó, thời gian sẽ thay đổi theo. Không đặt trần thời lượng chặng, tổng số khung hình hoặc thời gian chạy tiến trình dựng.
 - Xuất vuông 1080×1080, ngang 1920×1080 hoặc dọc 1080×1920. Tệp giữ khoảng 1 giờ, tải về trước khi khởi động lại dịch vụ. Tối đa 100 dự án mỗi tài khoản, 50 điểm mỗi dự án, 30 yêu cầu xuất mỗi giờ cho một người. Một tiến trình dựng mỗi lần, hàng đợi tối đa 12 việc kể cả việc đang chạy. Mỗi người có tối đa một việc chờ hoặc đang chạy.
 
-### 4. Vận hành
+### 4. Tìm thêm địa điểm qua Internet
+
+- Vào **Thêm địa điểm** hoặc **Sửa địa điểm**. Khi gõ, ứng dụng gợi ý từ danh mục nội bộ. Nhấn **Enter** hoặc **Tìm trên Internet** để gửi từ khóa tới [Photon](https://github.com/komoot/photon) và tìm trên dữ liệu [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Có thể thêm thành phố hoặc quốc gia để phân biệt các địa danh trùng tên, ví dụ `Tour Eiffel, Paris`.
+- Trong **Ghim trên bản đồ**, chạm một vị trí rồi chọn **Tìm quanh điểm ghim**. Máy chủ gửi tọa độ ghim để tìm tối đa 10 kết quả trong phạm vi 5 km. Chọn một kết quả để dùng tọa độ của địa danh đó. Để giữ đúng tọa độ ghim, tự nhập tên và bấm **Chọn**.
+- Các tìm kiếm trực tuyến chỉ chuyển từ khóa hoặc tọa độ đã chọn. Máy chủ không gửi toàn bộ lộ trình hoặc thông tin đăng nhập. Tên, mã quốc gia (khi có) và tọa độ được giữ trong dự án khi lưu. Xem trước và xuất video vẫn chạy ngoại tuyến. Đây là tra cứu địa điểm, lớp nền đường và nhãn nền vẫn được đóng gói tại chỗ.
+- Compose ưu tiên IPv4 khi phân giải DNS. Container cần truy cập DNS và HTTPS đi ra tới `photon.komoot.io` trên cổng 443. Không phải mở thêm cổng vào hoặc cấu hình HTTPS cho web nội bộ. Kiểm tra từ container bằng lệnh dưới đây.
+
+```sh
+docker compose exec voyage node -e 'const base=process.env.PHOTON_URL.replace(/\/+$/, ""); fetch(base+"/api?q=Paris&limit=1", {signal:AbortSignal.timeout(8000)}).then(async r=>{if(!r.ok)throw Error("HTTP "+r.status); console.log((await r.json()).features[0]?.properties.name)})'
+```
+
+Dịch vụ Photon công cộng chỉ phù hợp cho tra cứu thỉnh thoảng. Với nhu cầu thường xuyên hoặc nhiều người dùng, vận hành [Photon riêng](https://github.com/komoot/photon#installation) và đặt `PHOTON_URL` trong .env.local thành URL gốc của máy chủ đó, sau đó chạy `docker compose --env-file .env.local up -d`. Giới hạn ứng dụng là 12 yêu cầu trực tuyến mỗi phút cho mỗi tài khoản. Máy chủ gộp truy vấn trùng, lưu tạm tối đa 500 kết quả truy vấn trong RAM (24 giờ cho kết quả có dữ liệu, 5 phút cho kết quả trống) và chờ tối đa 8 giây mỗi lần. Nếu dịch vụ gặp sự cố, vẫn có thể tìm nội bộ hoặc ghim thủ công.
+
+### 5. Vận hành
 
 SQLite ở /app/storage/voyage.sqlite trong volume voyage_data. Dùng một bản sao dịch vụ. Hàng đợi và tệp MP4 chỉ là tạm thời. Tài khoản và dự án tồn tại qua các lần build và tạo lại container. Trước khi nâng cấp, chờ dựng xong và sao lưu. Không dùng docker compose down -v nếu muốn giữ dữ liệu.
 

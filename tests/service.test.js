@@ -1,3 +1,4 @@
+import { photonFixture } from './photon-fixture.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -8,7 +9,14 @@ import { once } from 'node:events'
 import { example } from '../src/trip.js'
 test('Login, role checks, search, private projects, stale edit and revocation', async (t) => {
   const dir = mkdtempSync(tmpdir() + '/recap-')
-  const env = { ...process.env, PORT: '0', SECURE_COOKIE: '0', DATA_DIR: dir }
+  const photon = await photonFixture()
+  const env = {
+    ...process.env,
+    PHOTON_URL: photon.url,
+    PORT: '0',
+    SECURE_COOKIE: '0',
+    DATA_DIR: dir,
+  }
   const admin = execFileSync(process.execPath, ['server/admin.js'], {
     env,
     encoding: 'utf8',
@@ -18,6 +26,7 @@ test('Login, role checks, search, private projects, stale edit and revocation', 
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   t.after(async () => {
+    photon.close()
     if (child.exitCode === null) {
       child.kill()
       await once(child, 'exit')
@@ -48,6 +57,8 @@ test('Login, role checks, search, private projects, stale edit and revocation', 
   const a = client(),
     b = client()
   await a('projects', 'GET', undefined, 401)
+  await b('places/online', 'POST', { q: 'Paris' }, 401)
+  assert.equal(photon.requests.length, 0)
   assert.equal((await fetch(base + 'login', { method: 'POST' })).status, 403)
   await a('login', 'POST', { username: 'admin', password: admin })
   const credentials = { username: 'member', password: randomUUID() }
@@ -56,6 +67,39 @@ test('Login, role checks, search, private projects, stale edit and revocation', 
   await b('users', 'GET', undefined, 403)
   assert.equal((await b('places?q=HAN'))[0].code, 'HAN')
   assert.equal((await b('places?q=Da%20Nang'))[0].name, 'Đà Nẵng')
+  const lookup = (input) => b('places/online', 'POST', input)
+  const [result, duplicate] = await Promise.all([
+    lookup({ q: '  Tháp Eiffel & Paris  ' }),
+    lookup({ q: 'Tháp Eiffel & Paris' }),
+  ])
+  assert.deepEqual(result, [
+    {
+      name: 'Tour Eiffel',
+      address: 'Paris, France',
+      lat: 48.8584,
+      lon: 2.2945,
+      country: 'FR',
+    },
+  ])
+  assert.deepEqual(duplicate, result)
+  assert.deepEqual(await lookup({ q: 'Tháp Eiffel & Paris' }), result)
+  assert.equal(photon.requests.length, 1)
+  assert.equal(photon.requests[0].pathname, '/api')
+  assert.equal(photon.requests[0].searchParams.get('q'), 'Tháp Eiffel & Paris')
+  const [nearby] = await lookup({ lat: 48.86, lon: 2.32 })
+  assert.equal(nearby.name, '7 Rue de Rivoli')
+  assert.equal(photon.requests[1].pathname, '/reverse')
+  assert.equal(photon.requests[1].searchParams.get('radius'), '5')
+  await b('places/online', 'POST', { lat: 95, lon: 0 }, 400)
+  await b(
+    'places/online',
+    'POST',
+    { q: 'Paris', url: 'https://example.com' },
+    400,
+  )
+  assert.deepEqual(await lookup({ q: 'empty' }), [])
+  await b('places/online', 'POST', { q: 'offline' }, 503)
+  assert.equal((await b('places?q=LAX'))[0].code, 'LAX')
   const { id } = await b('projects', 'POST', example)
   assert.equal((await a('projects')).length, 0)
   await a('projects/' + id, 'PUT', { doc: example, revision: 1 }, 409)

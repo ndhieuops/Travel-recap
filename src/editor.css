@@ -477,7 +477,7 @@ select {
 .row:last-child {
   border-bottom: none;
 }
-.row > span,
+.row > span:not(.flag),
 .row > strong {
   flex: 1;
 }
@@ -803,5 +803,57 @@ progress {
   .leg {
     padding-left: 16px;
     gap: 6px;
+  }
+}
+.place-query {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.place-query .input {
+  height: 44px;
+  padding: 0 11px;
+  gap: 9px;
+}
+.place-query .primary {
+  padding: 0 14px;
+  font-size: 13px;
+}
+.place-tip {
+  margin-top: -6px;
+}
+.places .source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  background: var(--bg);
+  color: #51617b;
+  padding: 9px;
+  border-radius: 7px;
+}
+.places .source a {
+  font-size: 11px;
+  color: var(--blue);
+}
+.places .row span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.places .row small {
+  margin-top: 3px;
+}
+.online-results p {
+  font-size: 13px;
+  padding: 12px 5px;
+}
+@media (max-width: 540px) {
+  .place-query {
+    grid-template-columns: 1fr;
+  }
+  .place-query .primary {
+    height: 40px;
   }
 }

@@ -1,3 +1,4 @@
+import { photonFixture } from './photon-fixture.mjs'
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -6,7 +7,14 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
 const dir = mkdtempSync(tmpdir() + '/travel-ui-')
-const env = { ...process.env, PORT: '0', SECURE_COOKIE: '0', DATA_DIR: dir }
+const photon = await photonFixture()
+const env = {
+  ...process.env,
+  PHOTON_URL: photon.url,
+  PORT: '0',
+  SECURE_COOKIE: '0',
+  DATA_DIR: dir,
+}
 const server = spawn(process.execPath, ['server/index.js'], {
   env,
   stdio: ['ignore', 'pipe', 'inherit'],
@@ -63,8 +71,27 @@ try {
   await click('Thêm địa điểm')
   await click('Ghim trên bản đồ')
   await page.locator('.picker canvas').click()
+  await click('Tìm quanh điểm ghim')
+  await page.getByText('7 Rue de Rivoli', { exact: false }).waitFor()
+  assert.equal(photon.requests[0].pathname, '/reverse')
   await page.getByPlaceholder('Tên địa điểm', { exact: true }).fill('Điểm mới')
   await click('Chọn')
+  await click('Thêm địa điểm')
+  const term = page.getByLabel('Tên địa điểm cần tìm')
+  await term.fill('Tour Eiffel, Paris')
+  await page.waitForTimeout(400)
+  assert.equal(photon.requests.length, 1)
+  await term.press('Enter')
+  const landmark = page.locator('.online-results button').first()
+  await landmark.waitFor()
+  const flag = await landmark.locator('.flag').boundingBox()
+  assert.equal(flag.width, 20)
+  assert.equal(flag.height, 15)
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({
+      path: process.env.SCREENSHOTS + '/tim-dia-danh.png',
+    })
+  await landmark.click()
   await page.locator('.leg button').first().click()
   if (process.env.SCREENSHOTS)
     await page.screenshot({
@@ -79,6 +106,7 @@ try {
   await page.getByText('Đã lưu', { exact: true }).waitFor()
   await page.reload()
   await page.getByText('Điểm mới', { exact: true }).waitFor()
+  await page.getByText('Tour Eiffel', { exact: true }).waitFor()
   await page.waitForSelector('.play:enabled')
   assert.match(await page.locator('.leg small').first().innerText(), /03:05$/)
   await click('Phát')
@@ -96,6 +124,7 @@ try {
   console.log((await page.locator('body').innerText()).slice(0, 240))
   throw e
 } finally {
+  photon.close()
   await browser.close()
   server.kill()
   await once(server, 'exit')

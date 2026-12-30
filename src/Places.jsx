@@ -3,6 +3,7 @@ import {
   Plane,
   MapPin,
   Search,
+  Globe2,
   Plus,
   Minus,
   MapPinned,
@@ -11,10 +12,80 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api, Icon, Flag, Modal } from './ui'
-import { region, invert, project, clamp, stop, wrap } from './trip'
+import { region, distance, invert, project, clamp, stop, wrap } from './trip'
 import { mapPainter } from './map'
 
+function useOnlinePlaces() {
+  const [result, setResult] = useState(null)
+  const serial = useRef(0)
+  function clear() {
+    serial.current++
+    setResult(null)
+  }
+  async function search(payload) {
+    const id = ++serial.current
+    setResult({ loading: true })
+    try {
+      const items = await api('places/online', 'POST', payload)
+      if (id === serial.current) setResult({ items })
+    } catch (e) {
+      if (id === serial.current) setResult({ error: e.message })
+    }
+  }
+  return { result, search, clear }
+}
+function OnlineResults({ result, pick, pin }) {
+  if (!result) return null
+  return (
+    <section className="online-results" aria-live="polite">
+      <div className="source">
+        <strong>{pin ? 'Gần điểm ghim' : 'Kết quả Internet'}</strong>
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          © OpenStreetMap · Photon
+        </a>
+      </div>
+      {result.loading ? (
+        <p>Đang tìm trên bản đồ thế giới…</p>
+      ) : result.error ? (
+        <p role="alert">{result.error}</p>
+      ) : !result.items.length ? (
+        <p>
+          {pin
+            ? 'Không có kết quả trong 5 km quanh ghim.'
+            : 'Chưa tìm thấy. Hãy thêm tên thành phố hoặc quốc gia.'}
+        </p>
+      ) : (
+        result.items.map((v) => (
+          <button
+            className="row"
+            key={JSON.stringify([v.name, v.lat, v.lon])}
+            onClick={() => pick(v)}
+          >
+            <MapPin />
+            <span>
+              {v.name}
+              <small>{v.address || region(v.country)}</small>
+              {pin && (
+                <small>
+                  Cách ghim{' '}
+                  {Math.round(distance(pin, v) * 1000).toLocaleString('vi-VN')}{' '}
+                  m
+                </small>
+              )}
+            </span>
+            <Flag code={v.country} />
+          </button>
+        ))
+      )}
+    </section>
+  )
+}
 function Picker({ atlas, initial, pick }) {
+  const nearby = useOnlinePlaces()
   const ref = useRef(),
     drag = useRef()
   const [pin, set] = useState(null),
@@ -91,8 +162,10 @@ function Picker({ atlas, initial, pick }) {
           }}
           onPointerCancel={() => (drag.current = null)}
           onPointerUp={(e) => {
-            if (drag.current && !drag.current.moved)
+            if (drag.current && !drag.current.moved) {
+              nearby.clear()
               set(invert(cam, ...xy(e), w, h))
+            }
             drag.current = null
           }}
         />
@@ -128,12 +201,26 @@ function Picker({ atlas, initial, pick }) {
               Chọn
             </button>
           </form>
+          <button
+            className="secondary"
+            onClick={() => nearby.search(pin)}
+            disabled={nearby.result?.loading}
+          >
+            <Globe2 />
+            Tìm quanh điểm ghim
+          </button>
+          {nearby.result && (
+            <div className="places">
+              <OnlineResults result={nearby.result} pick={pick} pin={pin} />
+            </div>
+          )}
         </>
       )}
     </div>
   )
 }
 export function Places({ atlas, trip, index, close, apply }) {
+  const online = useOnlinePlaces()
   const [q, query] = useState(''),
     [items, list] = useState([]),
     [mode, setMode] = useState('search'),
@@ -155,7 +242,11 @@ export function Places({ atlas, trip, index, close, apply }) {
         const r = await api('places?q=' + encodeURIComponent(q))
         if (active) {
           list(r)
-          say(r.length ? '' : 'Không tìm thấy địa điểm.')
+          say(
+            r.length
+              ? ''
+              : 'Chưa có trong dữ liệu có sẵn. Nhấn Enter để tìm trên Internet.',
+          )
         }
       } catch (e) {
         if (active) say(e.message)
@@ -247,18 +338,49 @@ export function Places({ atlas, trip, index, close, apply }) {
           <Picker atlas={atlas} initial={p || points.at(-1)} pick={pick} />
         ) : (
           <>
-            <label className="input">
-              <Search />
-              <input
-                placeholder="Tên thành phố hoặc mã sân bay (HAN, LAX…)"
-                autoFocus
-                maxLength={100}
-                value={q}
-                onChange={(e) => query(e.target.value)}
-              />
-            </label>
-            {msg && <p>{msg}</p>}
-            <div className="places">
+            <form
+              className="place-query"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (q.trim().length >= 2 && !online.result?.loading)
+                  online.search({ q: q.trim() })
+              }}
+            >
+              <label className="input">
+                <Search />
+                <input
+                  aria-label="Tên địa điểm cần tìm"
+                  placeholder="Tên thành phố, sân bay, địa danh…"
+                  autoFocus
+                  maxLength={100}
+                  value={q}
+                  onChange={(e) => {
+                    online.clear()
+                    query(e.target.value)
+                  }}
+                />
+              </label>
+              <button
+                className="primary"
+                disabled={q.trim().length < 2 || online.result?.loading}
+              >
+                <Globe2 />
+                Tìm trên Internet
+              </button>
+            </form>
+            {!online.result && (
+              <small className="place-tip">
+                {msg ||
+                  'Gợi ý có sẵn khi gõ. Nhấn Enter để tìm thêm địa danh, địa chỉ hoặc điểm tham quan qua OpenStreetMap.'}
+              </small>
+            )}
+            <div className="places" key={online.result ? 'online' : 'local'}>
+              <OnlineResults result={online.result} pick={pick} />
+              {items.length > 0 && (
+                <div className="source">
+                  <strong>Dữ liệu có sẵn</strong>
+                </div>
+              )}
               {items.map((v, i) => (
                 <button key={i} className="row" onClick={() => pick(v)}>
                   {v.code ? <Plane /> : <MapPin />}

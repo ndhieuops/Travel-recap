@@ -1,4 +1,5 @@
 import express from 'express'
+import { onlinePlaces } from './places.js'
 import helmet from 'helmet'
 import compression from 'compression'
 import { rateLimit } from 'express-rate-limit'
@@ -180,6 +181,17 @@ const places = JSON.parse(
   key: norm(name),
   city: norm(city || ''),
 }))
+api.post(
+  '/places/online',
+  rateLimit({
+    windowMs: 60000,
+    limit: 12,
+    keyGenerator: (req) => 'user:' + req.user.id,
+    handler: (_, res) =>
+      fail(res, 429, 'Bạn tìm quá nhanh. Vui lòng đợi một phút.'),
+  }),
+  onlinePlaces,
+)
 api.get('/places', rateLimit({ windowMs: 60000, limit: 180 }), (req, res) => {
   const q = norm(z.string().max(100).parse(req.query.q)),
     out = [[], [], [], []]
