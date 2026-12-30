@@ -1,0 +1,17 @@
+services:
+  voyage:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-1234}:8080"
+    environment:
+      SECURE_COOKIE: "0"
+    volumes:
+      - voyage_data:/app/storage
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 256
+volumes:
+  voyage_data:
