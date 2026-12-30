@@ -8,14 +8,15 @@ Cần Docker Engine và plugin Docker Compose v2. [Hướng dẫn cài đặt Do
 
 ### 1. Chạy dịch vụ HTTP
 
-Máy chủ cần sở hữu IP nội bộ 10.10.0.11 và cổng 1234 chưa được dùng. Trong lần cài đầu tiên, chạy các lệnh sau.
+Cổng 1234 trên máy chạy Docker phải còn trống. Cấu hình mặc định HOST_IP=0.0.0.0 lắng nghe trên mọi giao diện IPv4, kể cả IP công cộng nếu có. Chỉ cho phép truy cập từ mạng tin cậy và máy chạy tunnel. Đổi mật khẩu mặc định trước khi mở truy cập từ bên ngoài. Trong lần cài đầu tiên, chạy các lệnh sau.
 
 ```sh
 git clone https://github.com/ndhieuops/Travel-recap.git
 cd Travel-recap
 docker compose up -d --build
 docker compose ps
-curl --fail http://10.10.0.11:1234/healthz
+curl --fail http://127.0.0.1:1234/healthz
+ip -br -4 addr
 ```
 
 Với bản đã clone, chạy trong thư mục Travel-recap.
@@ -25,7 +26,17 @@ git pull --ff-only origin main
 docker compose up -d --build
 ```
 
-Mở **http://10.10.0.11:1234**. Tệp .env được theo dõi trong Git chỉ chứa HOST_IP và HOST_PORT. Cổng nội bộ container là 8080. Không cần Nginx, chứng chỉ hay tạo mạng Docker thủ công. Để thay IP hoặc cổng mà không thay đổi tệp trong Git, đặt cả hai biến vào .env.local và chạy `docker compose --env-file .env.local up -d --build`. Không lưu bí mật trong .env.
+Truy cập bằng IP LAN thực của máy chạy Docker, ví dụ **http://10.10.0.11:1234**. Giá trị 0.0.0.0 chỉ dùng để lắng nghe, không gán IP mới cho máy chủ. Nếu dùng máy ảo hoặc NAT, kiểm tra IP và chuyển tiếp cổng đến máy chạy Docker. Tệp .env được theo dõi trong Git chỉ chứa HOST_IP và HOST_PORT. Cổng nội bộ container là 8080. Không cần Nginx, chứng chỉ hay tạo mạng Docker thủ công. Để thay IP hoặc cổng mà không thay đổi tệp trong Git, đặt cả hai biến vào .env.local và chạy `docker compose --env-file .env.local up -d --build`. Không lưu bí mật trong .env.
+
+Nếu gặp lỗi `cannot assign requested address` với bản cũ đã build xong, chạy các lệnh sau trong thư mục dự án. Dữ liệu trong volume vẫn được giữ nguyên.
+
+```sh
+git pull --ff-only origin main
+HOST_IP=0.0.0.0 docker compose up -d --no-build --force-recreate --wait
+curl --fail http://127.0.0.1:1234/healthz
+```
+
+Để giới hạn vào đúng một giao diện, đặt HOST_IP trong .env.local bằng địa chỉ thực có trong kết quả `ip -br -4 addr` của máy chạy Docker. Xem cấu hình hiệu lực bằng `docker compose --env-file .env.local config`. Biến môi trường do shell đặt có ưu tiên cao hơn tệp .env.
 
 ### 2. Đăng nhập lần đầu và Cloudflare
 
